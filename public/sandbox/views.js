@@ -316,21 +316,18 @@ export function createSandboxViews({ esc, heading, sect, notify }) {
 
   function renderOutput() {
     if (running) {
-      return `<div class="sandbox-output-body"><p class="muted">正在提交至 OnlineCompiler 沙盒运行…</p></div>`;
+      return `<div class="sandbox-output-body"><p class="muted">正在提交至在线编译沙盒运行…</p></div>`;
     }
     if (!result) {
       return `<div class="sandbox-output-body"><p class="small muted">点击「运行代码」（或按 Ctrl/Cmd + Enter）查看编译与运行输出。</p></div>`;
     }
     if (!result.ok) {
-      const setupNote = result.configured === false
-        ? `<p class="small">配置方法：前往 <a href="https://api.onlinecompiler.io/compilers/api-keys" target="_blank" rel="noopener noreferrer">OnlineCompiler.io ↗</a> 免费领 Key，在 Vercel 项目 Settings → Environment Variables 中新增 <code>ONLINECOMPILER_API_KEY</code> 后重新部署即可。</p>`
-        : "";
       return `<div class="sandbox-output-body">
         <p class="retest-error">${esc(result.error)}</p>
-        ${setupNote}
       </div>`;
     }
     const meta = [
+      result.engine === "wandbox" ? "免 Key 沙盒 (Wandbox)" : "OnlineCompiler",
       `退出码 ${result.exitCode}`,
       result.time != null ? `耗时 ${result.time}s` : "",
       result.memory != null ? `内存 ${result.memory}` : "",

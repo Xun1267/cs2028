@@ -5,6 +5,16 @@ const ALLOWED_COMPILERS = new Set([
   "python-3.14",
 ]);
 
+const WANDBOX_MAP = {
+  "gcc-15": { compiler: "gcc-13.2.0-c", options: "warning" },
+  "g++-15": { compiler: "gcc-13.2.0", options: "gnu++17" },
+  "g++-15-cpp20": {
+    compiler: "gcc-13.2.0",
+    "compiler-option-raw": "-std=gnu++20",
+  },
+  "python-3.14": { compiler: "cpython-3.14.10" },
+};
+
 function json(data, status = 200) {
   return Response.json(data, {
     status,
@@ -12,20 +22,81 @@ function json(data, status = 200) {
   });
 }
 
-export async function POST(request) {
-  const apiKey = (process.env.ONLINECOMPILER_API_KEY || "").trim();
-  if (!apiKey) {
-    return json(
-      {
-        ok: false,
-        configured: false,
-        error:
-          "服务端尚未配置 ONLINECOMPILER_API_KEY。请在 OnlineCompiler.io 免费领取 API Key 后，添加到 Vercel 项目的 Environment Variables 中并重新部署。",
-      },
-      503,
+export function normalizeWandboxResult(payload, compiler) {
+  const exitCode = Number(payload?.status ?? 0);
+  const stderr = [payload?.compiler_error, payload?.program_error]
+    .filter((s) => typeof s === "string" && s.trim())
+    .join("\n");
+  return {
+    ok: true,
+    configured: true,
+    engine: "wandbox",
+    compiler,
+    output: payload?.program_output ?? "",
+    error: stderr,
+    exitCode: Number.isFinite(exitCode) ? exitCode : 0,
+    status: payload?.signal ? `signal:${payload.signal}` : exitCode === 0 ? "finished" : "error",
+    time: null,
+    memory: null,
+  };
+}
+
+async function runViaWandbox({ compiler, code, input }) {
+  const spec = WANDBOX_MAP[compiler];
+  const response = await fetch("https://wandbox.org/api/compile.json", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      ...spec,
+      code,
+      stdin: input,
+    }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const payload = await response.json();
+  if (!response.ok) {
+    throw new Error(payload?.error || `Wandbox HTTP ${response.status}`);
+  }
+  return normalizeWandboxResult(payload, compiler);
+}
+
+async function runViaOnlineCompiler({ apiKey, compiler, code, input }) {
+  const response = await fetch("https://api.onlinecompiler.io/api/run-code-sync/", {
+    method: "POST",
+    headers: {
+      Authorization: apiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ compiler, code, input }),
+    signal: AbortSignal.timeout(25000),
+  });
+  const rawText = await response.text();
+  let payload;
+  try {
+    payload = JSON.parse(rawText);
+  } catch {
+    payload = { error: rawText || `HTTP ${response.status}` };
+  }
+  if (!response.ok) {
+    throw new Error(
+      payload.detail || payload.message || payload.error || `OnlineCompiler HTTP ${response.status}`,
     );
   }
+  return {
+    ok: true,
+    configured: true,
+    engine: "onlinecompiler",
+    compiler,
+    output: payload.output ?? payload.stdout ?? "",
+    error: payload.error ?? payload.stderr ?? "",
+    exitCode: payload.exit_code ?? payload.exitCode ?? 0,
+    status: payload.status ?? "finished",
+    time: payload.time ?? payload.run_time ?? null,
+    memory: payload.memory ?? null,
+  };
+}
 
+export async function POST(request) {
   let body;
   try {
     body = await request.json();
@@ -57,49 +128,19 @@ export async function POST(request) {
     );
   }
 
-  try {
-    const response = await fetch("https://api.onlinecompiler.io/api/run-code-sync/", {
-      method: "POST",
-      headers: {
-        Authorization: apiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ compiler, code, input }),
-      signal: AbortSignal.timeout(15000),
-    });
-
-    const rawText = await response.text();
-    let payload;
+  const apiKey = (process.env.ONLINECOMPILER_API_KEY || "").trim();
+  if (apiKey) {
     try {
-      payload = JSON.parse(rawText);
-    } catch {
-      payload = { error: rawText || `HTTP ${response.status}` };
+      return json(await runViaOnlineCompiler({ apiKey, compiler, code, input }));
+    } catch (error) {
+      console.error("onlinecompiler error, falling back to wandbox:", error);
     }
+  }
 
-    if (!response.ok) {
-      return json(
-        {
-          ok: false,
-          configured: true,
-          error: payload.detail || payload.message || payload.error || `编译服务返回 HTTP ${response.status}`,
-        },
-        response.status === 401 || response.status === 403 ? 502 : response.status,
-      );
-    }
-
-    return json({
-      ok: true,
-      configured: true,
-      compiler,
-      output: payload.output ?? payload.stdout ?? "",
-      error: payload.error ?? payload.stderr ?? "",
-      exitCode: payload.exit_code ?? payload.exitCode ?? 0,
-      status: payload.status ?? "finished",
-      time: payload.time ?? payload.run_time ?? null,
-      memory: payload.memory ?? null,
-    });
+  try {
+    return json(await runViaWandbox({ compiler, code, input }));
   } catch (error) {
-    console.error("onlinecompiler api error:", error);
+    console.error("wandbox compile error:", error);
     return json(
       {
         ok: false,

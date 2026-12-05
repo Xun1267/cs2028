@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { parseArxivAtom } from "../api/arxiv.js";
-import { POST as compilePost } from "../api/compile.js";
+import { POST as compilePost, normalizeWandboxResult } from "../api/compile.js";
 import { GET as codeforcesGet } from "../api/codeforces.js";
 import { GET as githubGet } from "../api/github.js";
 import {
@@ -80,22 +80,31 @@ test("parseArxivAtom extracts entries, authors, categories, and PDF links", () =
   assert.equal(parsed.entries[0].pdfUrl, "https://arxiv.org/pdf/2611.12345v1");
 });
 
-test("compile API returns 503 with clear message when ONLINECOMPILER_API_KEY is unset", async () => {
-  const prev = process.env.ONLINECOMPILER_API_KEY;
-  delete process.env.ONLINECOMPILER_API_KEY;
-  try {
-    const req = new Request("https://example.com/api/compile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ compiler: "g++-15", code: "int main(){return 0;}" }),
-    });
-    const res = await compilePost(req);
-    assert.equal(res.status, 503);
-    const data = await res.json();
-    assert.equal(data.configured, false);
-  } finally {
-    if (prev !== undefined) process.env.ONLINECOMPILER_API_KEY = prev;
-  }
+test("compile API validates input and normalizes Wandbox responses", async () => {
+  const badReq = new Request("https://example.com/api/compile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ compiler: "unknown-lang", code: "x" }),
+  });
+  const badRes = await compilePost(badReq);
+  assert.equal(badRes.status, 400);
+
+  const emptyReq = new Request("https://example.com/api/compile", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ compiler: "g++-15", code: "   " }),
+  });
+  const emptyRes = await compilePost(emptyReq);
+  assert.equal(emptyRes.status, 400);
+
+  const normalized = normalizeWandboxResult(
+    { status: "0", program_output: "42\n", compiler_error: "", program_error: "" },
+    "g++-15",
+  );
+  assert.equal(normalized.ok, true);
+  assert.equal(normalized.engine, "wandbox");
+  assert.equal(normalized.exitCode, 0);
+  assert.equal(normalized.output, "42\n");
 });
 
 test("codeforces and github API handlers validate invalid inputs", async () => {
