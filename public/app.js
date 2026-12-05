@@ -18,6 +18,11 @@ import { byLatest, containsWords, groupBy, projectTree } from "./browse.js";
 import { schoolIdentity } from "./school-emblem.js";
 import { bindPrepReport, createPrepViews } from "./prep/views.js";
 import { createWordViews } from "./words/views.js";
+import { createRetestViews } from "./retest/views.js";
+import { createSandboxViews } from "./sandbox/views.js";
+import { createResourcesViews } from "./resources/views.js";
+import { KNOWLEDGE_PRESETS, bindSeWidgets, renderSeWidget } from "./se-qa.js";
+import { bindArxivWidgets, renderArxivSearchPanel, renderDirectionArxiv } from "./arxiv-papers.js";
 import { createHandbook } from "./handbook.js";
 import { createInsights } from "./insights.js";
 import {
@@ -47,6 +52,9 @@ const nav = [
   ["handbook", "考研指南", "M5 4h14v16H5z M8 8h8 M8 12h8 M8 16h5"],
   ["words", "单词复习", "M4 4h7v16H4z M13 4h7v16h-7 M7 8h1 M16 8h1"],
   ["prep", "备考记录", "M5 4h14v16H5z M8 15l3-4 2 2 3-5"],
+  ["retest", "复试机试", "M4 5h16v12H4z M8 21h8 M12 17v4 M9 9l-2 2 2 2 M15 9l2 2-2 2"],
+  ["sandbox", "代码沙盒", "M8 7l-5 5 5 5 M16 7l5 5-5 5 M14 4l-4 16"],
+  ["resources", "开源资料库", "M4 19.5A2.5 2.5 0 0 1 6.5 17H20 M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"],
   ["guide", "考研概况", "M3 5q5-2 9 1 4-3 9-1v14q-5-2-9 1-4-3-9-1z M12 6v14"],
   ["majors", "专业探索", "M12 3l10 5-10 5L2 8z M6 10v6q6 5 12 0v-6"],
   [
@@ -1009,7 +1017,14 @@ function school(record) {
         ]),
     )}
     ${sectionWith("招生项目", groupedProjects(allBySchool.get(record.id) || []))}
-    ${dataInsights.schoolEmployment(record.id)}`;
+    ${dataInsights.schoolEmployment(record.id)}
+    ${renderArxivSearchPanel({
+      esc,
+      sect,
+      id: "school-" + record.id,
+      title: record.name + " · 查导师方向与 arXiv 论文",
+      note: "可输入目标导师英文姓名（拼音）或研究方向英文关键词，检索最新发表论文与 PDF。",
+    })}`;
 }
 const compareFields = ["school", "college", "major", "project", "year"];
 const emptyCompareDraft = () => ({
@@ -1439,11 +1454,13 @@ function grid(rows) {
   );
 }
 function decisionsMatching(record) {
+  const q = normalizeQuery(state.wantQuery || "");
   return (
     (!state.city || record.city === state.city) &&
     (!state.wantCombo || record.annual.examCombo === state.wantCombo) &&
     (!state.wantYear || String(record.year) === state.wantYear) &&
-    (!state.wantMajor || record.majorId === state.wantMajor)
+    (!state.wantMajor || record.majorId === state.wantMajor) &&
+    (!q || containsWords(projectTerms(record), q))
   );
 }
 function matches() {
@@ -1456,7 +1473,7 @@ function decisionResults() {
       "候选项目 · " + candidates.length,
       button("exportCandidates", "导出清单"),
     ) +
-    `<p class="small">当前条件 · ${esc([state.city, state.wantCombo, state.wantYear, state.wantMajor].filter(Boolean).join(" / ") || "全部")}</p>` +
+    `<p class="small">当前条件 · ${esc([state.city, state.wantCombo, state.wantYear, state.wantMajor, state.wantQuery].filter(Boolean).join(" / ") || "全部")}</p>` +
     projectTable(candidates.slice(0, 30), true) +
     (candidates.length > 30
       ? '<p class="measure-note">列表显示前 30 条。可缩小筛选范围或导出全部结果。</p>'
@@ -1464,12 +1481,23 @@ function decisionResults() {
   );
 }
 function decision() {
-  return `${heading("择校决策", "按已有项目资料筛选；可在项目预览中直接加入对比。")}
-    <div class="filters"><label>意向城市<select id="prefCity">${opts(cities, state.city, "不限城市")}</select></label>
-    <label>考试组合<select id="prefCombo">${opts(combos, state.wantCombo, "不限组合")}</select></label>
-    <label>招生年度<select id="prefYear">${opts(years, state.wantYear, "最近收录年度")}</select></label>
-    <label>专业<select id="prefMajor"><option value="">不限专业</option>${majors.map((m) => `<option value="${esc(m.id)}" ${state.wantMajor === m.id ? "selected" : ""}>${esc(m.id + " " + m.title)}</option>`).join("")}</select></label>
-    ${button("pref", "保存条件", "", "btn")}</div><section id="decisionResults">${decisionResults()}</section>`;
+  return `${heading("择校决策", "按已有项目资料筛选；可在项目预览中直接加入对比，并结合 arXiv 检索导师与方向前沿论文。")}
+    <div class="filters">
+      <label>关键词检索<input id="prefQuery" value="${esc(state.wantQuery || "")}" placeholder="校名、学院、专业或方向" autocomplete="off"></label>
+      <label>意向城市<select id="prefCity">${opts(cities, state.city, "不限城市")}</select></label>
+      <label>考试组合<select id="prefCombo">${opts(combos, state.wantCombo, "不限组合")}</select></label>
+      <label>招生年度<select id="prefYear">${opts(years, state.wantYear, "最近收录年度")}</select></label>
+      <label>专业<select id="prefMajor"><option value="">不限专业</option>${majors.map((m) => `<option value="${esc(m.id)}" ${state.wantMajor === m.id ? "selected" : ""}>${esc(m.id + " " + m.title)}</option>`).join("")}</select></label>
+      ${button("pref", "保存条件", "", "btn")}
+    </div>
+    <section id="decisionResults">${decisionResults()}</section>
+    ${renderArxivSearchPanel({
+      esc,
+      sect,
+      id: "decide-arxiv",
+      title: "择校辅助 · 查导师研究方向与前沿论文 (arXiv)",
+      note: "选定大致院校或方向后，可在此直接按学科分类、英文方向词或导师姓名查询近期 arXiv 论文。",
+    })}`;
 }
 function lookup(key) {
   const [p, id] = key.split("/");
@@ -1607,7 +1635,8 @@ function directionPage(record) {
   return (
     heading(record.title, record.category) +
     `<div class="article">${articleSections(record)}${directionLinks(record)}
-    <section>${sect("相关专业")}<p class="related-links">${(record.majorIds || []).map((id) => link("major", majorById.get(id)?.title || id, id)).join(" · ")}</p></section></div>`
+    <section>${sect("相关专业")}<p class="related-links">${(record.majorIds || []).map((id) => link("major", majorById.get(id)?.title || id, id)).join(" · ")}</p></section></div>` +
+    renderDirectionArxiv({ esc, sect, record })
   );
 }
 function guide() {
@@ -1616,17 +1645,42 @@ function guide() {
   const category =
     selected?.category || (categories.includes(arg) ? arg : categories[0]);
   const current = topics.filter((t) => (t.category || "考研知识") === category);
+  const globalSe =
+    category === "408专题"
+      ? renderSeWidget({
+          esc,
+          id: "guide-408-global",
+          title: "408 底层概念与报错即时检索（Stack Exchange）",
+          defaultSite: "cs",
+          chips: ["virtual memory", "deadlock", "TCP congestion control", "cache coherence", "AVL tree"],
+          placeholder: "输入 408 或计算机底层英文概念，如 banker algorithm / paging",
+        })
+      : "";
   return (
     heading("考研概况") +
     `<nav class="actions" aria-label="知识专题">${categories.map((c) => link("guide", c, c, c === category ? "button btn" : "button")).join("")}</nav>
+    ${globalSe}
     <div class="article">${current
       .map(
         (
           topic,
-        ) => `<details id="knowledge-${esc(topic.id)}" class="record-disclosure" ${selected?.id === topic.id ? "open" : ""}>
+        ) => {
+          const preset = KNOWLEDGE_PRESETS[topic.id];
+          const sePanel = preset
+            ? renderSeWidget({
+                esc,
+                id: "se-" + topic.id,
+                title: topic.title + " · Stack Exchange 延伸英文原解",
+                defaultSite: preset.site,
+                chips: preset.chips,
+              })
+            : "";
+          return `<details id="knowledge-${esc(topic.id)}" class="record-disclosure" ${selected?.id === topic.id ? "open" : ""}>
      <summary>${esc(topic.title)}</summary><div><p>${esc(topic.summary)}</p>${articleSections(topic)}${directionLinks(topic)}
      ${topic.majorIds?.length ? `<p class="related-links">${topic.majorIds.map((id) => link("major", majorById.get(id)?.title || id, id)).join(" · ")}</p>` : ""}
-     </div></details>`,
+     ${sePanel}
+     </div></details>`;
+        },
       )
       .join("")}</div>` +
     "<section>" +
@@ -1703,6 +1757,20 @@ function updateNavigation() {
 
 const wordViews = createWordViews({ esc, getFlipMode: wordFlipMode });
 const prepViews = createPrepViews({ esc, heading, sect, link, table, empty });
+const sandboxViews = createSandboxViews({ esc, heading, sect, notify });
+const retestViews = createRetestViews({
+  esc,
+  heading,
+  sect,
+  table,
+  empty,
+  notify,
+  openSandbox: (problem) => {
+    sandboxViews.setProblem(problem);
+    followHash("#sandbox", true);
+  },
+});
+const resourcesViews = createResourcesViews({ esc, heading, sect, empty, notify });
 
 async function mountPrep(id, entry, top, animate = false) {
   const isCurrent = () => page === "prep" && activeEntry === entry;
@@ -1734,8 +1802,9 @@ function render() {
     project: () => detail(projectById.get(arg)),
     majors: () =>
       arg === "directions"
-        ? heading("研究方向") +
-          grid(
+        ? heading("研究方向", "按方向关键词过滤本地专题，或通过 arXiv 检索前沿论文与导师成果。") +
+          `<div class="filters"><label>筛选研究方向<input id="directionSearch" placeholder="输入方向名称、分类或关键词，如 大模型 / 操作系统 / 安全" autocomplete="off"></label></div>` +
+          `<div id="directionGrid">${grid(
             research.map((row) => [
               row.category,
               row.title,
@@ -1743,7 +1812,14 @@ function render() {
               "research",
               row.id,
             ]),
-          )
+          )}</div>` +
+          renderArxivSearchPanel({
+            esc,
+            sect,
+            id: "directions-arxiv",
+            title: "全方向 arXiv 论文与导师检索",
+            note: "可按计算机细分领域、研究关键词或导师英文姓名跨方向检索最新论文。",
+          })
         : heading("专业探索") +
           `<div class="actions">${link("majors", "研究方向", "directions", "button")}</div>` +
           grid(
@@ -1772,6 +1848,9 @@ function render() {
     handbook: () => handbook.page(arg),
     words: () => "",
     prep: () => heading("备考记录") + (prepUnlocked() ? empty("正在读取考试记录…") : ""),
+    retest: () => "",
+    sandbox: () => "",
+    resources: () => "",
     compare,
     decide: decision,
     saved,
@@ -1817,6 +1896,8 @@ function render() {
     }
     if (page === "compare") syncCompareChooser();
     refreshReferences(pageContent);
+    bindSeWidgets(pageContent, { esc });
+    bindArxivWidgets(pageContent, { esc });
     document.title =
       (main.querySelector("h1")?.textContent || "首页") + " · CS 2028";
   } catch (e) {
@@ -1936,6 +2017,7 @@ function act(control) {
     case "clear":
       return changeFilters({ ...defaultFilters }, true);
     case "pref":
+      state.wantQuery = $("#prefQuery")?.value.trim() || "";
       state.city = $("#prefCity").value;
       state.wantCombo = $("#prefCombo").value;
       state.wantYear = $("#prefYear").value;
@@ -1969,6 +2051,27 @@ document.addEventListener("input", (event) => {
     if (!event.isComposing) syncCompareChooser();
     return;
   }
+  if (event.target.id === "prefQuery") {
+    if (event.isComposing) return;
+    state.wantQuery = event.target.value;
+    const box = $("#decisionResults");
+    if (box) box.innerHTML = decisionResults();
+    return;
+  }
+  if (event.target.id === "directionSearch") {
+    if (event.isComposing) return;
+    const q = normalizeQuery(event.target.value);
+    const filtered = research.filter(
+      (row) => !q || containsWords(`${row.category} ${row.title} ${row.summary}`, q),
+    );
+    const box = $("#directionGrid");
+    if (box) {
+      box.innerHTML = filtered.length
+        ? grid(filtered.map((row) => [row.category, row.title, row.summary, "research", row.id]))
+        : empty("没有匹配的研究方向，可尝试下方 arXiv 论文检索。");
+    }
+    return;
+  }
   if (event.target.id !== "filterQ") return;
   filters.q = event.target.value;
   listPage = 1;
@@ -1979,6 +2082,23 @@ document.addEventListener("input", (event) => {
 document.addEventListener("compositionend", (event) => {
   if (event.target.id === "filterQ") updateResults();
   if (event.target.id === "compareSearch") syncCompareChooser();
+  if (event.target.id === "prefQuery") {
+    state.wantQuery = event.target.value;
+    const box = $("#decisionResults");
+    if (box) box.innerHTML = decisionResults();
+  }
+  if (event.target.id === "directionSearch") {
+    const q = normalizeQuery(event.target.value);
+    const filtered = research.filter(
+      (row) => !q || containsWords(`${row.category} ${row.title} ${row.summary}`, q),
+    );
+    const box = $("#directionGrid");
+    if (box) {
+      box.innerHTML = filtered.length
+        ? grid(filtered.map((row) => [row.category, row.title, row.summary, "research", row.id]))
+        : empty("没有匹配的研究方向，可尝试下方 arXiv 论文检索。");
+    }
+  }
 });
 function validState(v) {
   const strings = (a) =>
@@ -1998,6 +2118,7 @@ function validState(v) {
     Object.values(v.notes).every((n) => typeof n === "string") &&
     typeof v.city === "string" &&
     (!v.wantCombo || typeof v.wantCombo === "string") &&
+    (!v.wantQuery || typeof v.wantQuery === "string") &&
     (!v.wordFlipMode ||
       v.wordFlipMode === "3d" ||
       v.wordFlipMode === "fast") &&
@@ -2611,6 +2732,27 @@ function navigate(animate = false) {
     wordViews.mount(pageContent, arg);
     document.title = "单词复习 · CS 2028";
     scrollTo(0, savedScroll || 0);
+    return;
+  }
+  if (page === "retest") {
+    retestViews.mount(pageContent);
+    document.title = "复试机试 · CS 2028";
+    scrollTo(0, savedScroll || 0);
+    if (shouldAnimate) playPageEntrance(pageContent);
+    return;
+  }
+  if (page === "sandbox") {
+    sandboxViews.mount(pageContent);
+    document.title = "代码沙盒 · CS 2028";
+    scrollTo(0, savedScroll || 0);
+    if (shouldAnimate) playPageEntrance(pageContent);
+    return;
+  }
+  if (page === "resources") {
+    resourcesViews.mount(pageContent);
+    document.title = "开源资料库 · CS 2028";
+    scrollTo(0, savedScroll || 0);
+    if (shouldAnimate) playPageEntrance(pageContent);
     return;
   }
   if (page === "prep") {

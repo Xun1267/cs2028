@@ -1,4 +1,5 @@
 import { annualChart } from "../admission-charts.js";
+import { STATUS_LABELS, loadRetestData, recordStats } from "../retest/model.mjs";
 import { recordId, scoreReport, subjectHistory, subjects, validateIndex, validateReport } from "./model.mjs";
 
 const folder = "./data/exam-reports/";
@@ -60,6 +61,38 @@ export function createPrepViews({ esc, heading, sect, link, table, empty }) {
     </figure>`;
   }
 
+  function retestHistory() {
+    const retest = loadRetestData();
+    const stats = recordStats(retest.records);
+    const body = stats.ordered.length
+      ? `${metrics([
+          ["累计机试记录", `${stats.total} 题`],
+          ["已通过 (AC)", `${stats.acCount} 题`],
+          ["通过率", percent(stats.acRate)],
+          ["累计练习时长", `${stats.totalMinutes} 分钟`],
+        ])}
+        ${table(
+          ["题目名称", "打卡日期", "来源", "状态", "耗时", "复盘笔记"],
+          stats.ordered.slice(0, 15).map((r) => [
+            r.url
+              ? `<a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${esc(r.title)} ↗</a>`
+              : esc(r.title),
+            `<time datetime="${esc(r.date)}">${esc(r.date)}</time>`,
+            esc(r.source || "—"),
+            esc(STATUS_LABELS[r.status] || r.status),
+            r.durationMin != null ? `${format(r.durationMin)} 分钟` : "—",
+            esc(r.note || "—"),
+          ]),
+          "prep-records",
+        )}`
+      : empty("暂无机试打卡记录，可前往复试机试栏目刷题打卡。");
+
+    return `<section class="panel">${sect("复试机试记录", link("retest", "前往复试机试 →", "", "jump"))}
+      ${retest.handle ? `<p class="small muted">已绑定 Codeforces 账号：<strong>${esc(retest.handle)}</strong></p>` : ""}
+      ${body}
+    </section>`;
+  }
+
   function history(entries) {
     return heading("备考记录") + Object.entries(subjects).map(([code, subject]) => {
       const { ordered, latest, highest, average } = subjectHistory(
@@ -85,7 +118,7 @@ export function createPrepViews({ esc, heading, sect, link, table, empty }) {
           ratio(scores.score, scores.max), `${scores.incorrect} 题`,
         ]), "prep-records")}
       </section>`;
-    }).join("");
+    }).join("") + retestHistory();
   }
 
   function overview(scores) {

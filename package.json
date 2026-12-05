@@ -1,0 +1,8 @@
+{
+  "name": "cs2028",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node scripts/check-data.mjs && node --test scripts/check-words.mjs scripts/check-api.mjs"
+  }
+}

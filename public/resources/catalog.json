@@ -1,0 +1,68 @@
+[
+  {
+    "repo": "ddy-ddy/cs-408",
+    "category": "408 综合与真题",
+    "title": "cs-408 复习经验与 OneNote 笔记",
+    "note": "涵盖 408 四门核心课复习路线、笔记结构与经验汇总。"
+  },
+  {
+    "repo": "CodePanda66/CSPostgraduate-408",
+    "category": "408 综合与真题",
+    "title": "CSPostgraduate-408 专业课资料及真题",
+    "note": "整理 408 专业课大纲资料、历年真题与复习参考。"
+  },
+  {
+    "repo": "xiaolei565/aimto408",
+    "category": "408 综合与真题",
+    "title": "aimto408 计算机考研备考指南",
+    "note": "面向 408 考生的规划建议、书单与大纲变化梳理。"
+  },
+  {
+    "repo": "lanlankaoyanshan/408Bester",
+    "category": "408 综合与真题",
+    "title": "408Bester 学习路线与月度规划",
+    "note": "提供按月拆解的 408 学习路线与配套书籍/视频清单。"
+  },
+  {
+    "repo": "youngflysky/KaoYanZhenTi-PDF",
+    "category": "408 综合与真题",
+    "title": "KaoYanZhenTi-PDF 历年真题汇编",
+    "note": "收录 408、考研数学、考研英语历年真题资料。"
+  },
+  {
+    "repo": "Noob-Dream/cskaoyan",
+    "category": "408 综合与真题",
+    "title": "cskaoyan 计算机考研择校与科目参考",
+    "note": "梳理国家线、院校考察科目及计算机考研基础资料。"
+  },
+  {
+    "repo": "krahets/hello-algo",
+    "category": "复试机试与算法",
+    "title": "Hello 算法（动画图解数据结构与算法）",
+    "note": "包含 C / C++ / Python 多语言可运行代码，适合 408 数据结构与复试机试入门。"
+  },
+  {
+    "repo": "youngyangyang04/leetcode-master",
+    "category": "复试机试与算法",
+    "title": "代码随想录（算法刷题顺序指南）",
+    "note": "按数组、链表、二叉树、回溯、贪心、动态规划成体系刷题。"
+  },
+  {
+    "repo": "OI-wiki/OI-wiki",
+    "category": "复试机试与算法",
+    "title": "OI Wiki（算法竞赛知识百科）",
+    "note": "适合高难院校机试查阅图论、字符串、数论与数据结构模板。"
+  },
+  {
+    "repo": "doocs/leetcode",
+    "category": "复试机试与算法",
+    "title": "Doocs LeetCode 题解合集",
+    "note": "多语言算法题解，方便对比 C++ 与 Python 写法。"
+  },
+  {
+    "repo": "CyC2018/CS-Notes",
+    "category": "计算机基础与面试",
+    "title": "CS-Notes 计算机基础与面试笔记",
+    "note": "涵盖操作系统、计算机网络、数据库与系统设计，适合复试专业课面试复习。"
+  }
+]
