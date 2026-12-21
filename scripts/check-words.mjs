@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyData, today, addDays, parseImport, importRows, dueWords, todayStatus, startSession, answer, validateBackup, editWord, removeWord, removeWords, wordGroups, selectionState } from '../public/words/model.mjs';
+import { emptyData, today, addDays, parseImport, importRows, wordSchedule, dueWords, todayWords, todayStatus, startSession, answer, validateBackup, editWord, removeWord, removeWords, wordGroups, selectionState } from '../public/words/model.mjs';
 
 let serial = 0;
 const add = (data, rows) => importRows(data, rows, () => `test-${++serial}`);
@@ -27,20 +27,95 @@ test('merge imports skip normalized duplicates only on the same date', () => {
   assert.throws(() => add(d, [word('valid'), { ...word('invalid'), chinese:'' }]));
   assert.equal(d.words.length, 3);
 });
-test('overdue tasks merge by word and manual completion clears only past due dates', () => {
+test('overdue tasks advance one stage per review and cycle every 30 days forever', () => {
   const d = emptyData(); add(d, [word('a'), word('b', '2026-10-30')]);
   assert.equal(dueWords(d, '2026-11-01').length, 1);
   assert.equal(dueWords(d, '2026-11-08').length, 2);
   startSession(d, d.words.map(w => w.id), 'dates');
   answer(d, true, '2026-11-08'); answer(d, true, '2026-11-08');
   assert.equal(dueWords(d, '2026-11-08').length, 0);
-  assert.equal(todayStatus(d, '2026-11-08').completed.length, 2);
-  assert.equal(dueWords(d, '2026-11-14').length, 1);
-  assert.equal(dueWords(d, '2026-11-16').length, 2);
+  assert.deepEqual(todayStatus(d, '2026-11-08'), { pending: [], completed: d.words, nextDue: '2026-11-10' });
+  assert.equal(dueWords(d, '2026-11-09').length, 0);
+  assert.equal(dueWords(d, '2026-11-10').length, 2);
+
+  // Full progression climbs 1 -> 2 -> 4 -> 7 -> 15 -> 30 and keeps cycling every 30 days.
+  const c = emptyData(); add(c, [word('cycle', '2026-01-01')]);
+  const w = c.words[0];
+  let day = '2026-01-02';
+  for (const expectedGap of [2, 4, 7, 15, 30, 30, 30]) {
+    assert.equal(wordSchedule(w, c.reviews, day).due, true);
+    startSession(c, [w.id], 'due');
+    answer(c, true, day);
+    const s = wordSchedule(w, c.reviews, day);
+    assert.equal(s.due, false);
+    assert.equal(s.interval, expectedGap);
+    const next = addDays(day, expectedGap);
+    assert.equal(s.nextDue, next);
+    assert.equal(dueWords(c, addDays(next, -1)).length, 0);
+    assert.equal(dueWords(c, next).length, 1);
+    day = next;
+  }
+});
+test('forgetting a card resets its interval to 1 day and stays backward compatible with legacy caches', () => {
+  const legacy = {
+    version: 1,
+    words: [{ id: 'w1', date: '2026-10-01', english: 'old', chinese: '旧词' }],
+    reviews: [
+      { wordId: 'w1', date: '2026-10-02' },
+      { wordId: 'w1', date: '2026-10-04' },
+      { wordId: 'w1', date: '2026-10-08' },
+      { wordId: 'w1', date: '2026-10-15' },
+      { wordId: 'w1', date: '2026-10-30' },
+    ],
+    session: null,
+  };
+  const d = validateBackup(legacy);
+  assert.equal(wordSchedule(d.words[0], d.reviews, '2026-11-28').due, false);
+  assert.equal(wordSchedule(d.words[0], d.reviews, '2026-11-29').due, true);
+  // Also old word reviewed only once past +30 days comes back instead of graduating forever.
+  const single = { version: 1, words: [{ id: 'w2', date: '2026-11-01', english: 'once', chinese: '单次' }], reviews: [{ wordId: 'w2', date: '2026-12-01' }], session: null };
+  assert.equal(dueWords(validateBackup(single), '2026-12-21').length, 1);
+
+  startSession(d, ['w1'], 'due');
+  answer(d, false, '2026-11-29');
+  answer(d, true, '2026-11-29');
+  assert.equal(d.reviews.at(-1).lapsed, true);
+  assert.equal(wordSchedule(d.words[0], d.reviews, '2026-11-29').interval, 1);
+  assert.equal(wordSchedule(d.words[0], d.reviews, '2026-11-30').due, true);
+  assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(d))), d);
+
+  // Forgetting an already-reviewed word in a second session on the same day marks it lapsed.
+  const d2 = emptyData(); add(d2, [word('retry', '2026-11-01')]);
+  const id = d2.words[0].id;
+  startSession(d2, [id], 'due'); answer(d2, true, '2026-11-02');
+  assert.equal(wordSchedule(d2.words[0], d2.reviews, '2026-11-02').interval, 2);
+  startSession(d2, [id], 'all'); answer(d2, false, '2026-11-02'); answer(d2, true, '2026-11-02');
+  assert.equal(wordSchedule(d2.words[0], d2.reviews, '2026-11-02').interval, 1);
+  assert.equal(dueWords(d2, '2026-11-03').length, 1);
+
+  // Early clean review of an un-due word does not advance its stage.
+  const d3 = emptyData(); add(d3, [word('early', '2026-11-01')]);
+  startSession(d3, [d3.words[0].id], 'due'); answer(d3, true, '2026-11-02');
+  startSession(d3, [d3.words[0].id], 'all'); answer(d3, true, '2026-11-03');
+  assert.equal(wordSchedule(d3.words[0], d3.reviews, '2026-11-03').nextDue, '2026-11-04');
+  assert.equal(todayStatus(d3, '2026-11-03').completed.length, 0);
 });
 test('new-word manual completion does not clear future scheduled review', () => {
   const d = emptyData(); add(d, [word('a')]); startSession(d, [d.words[0].id], 'new'); answer(d, true, '2026-11-01');
   assert.equal(dueWords(d, '2026-11-02').length, 1);
+});
+test('todayWords combines due words and today new words without breaking next-day schedule', () => {
+  const d = emptyData();
+  add(d, [word('day1', '2026-11-01'), word('day2', '2026-11-02'), word('future', '2026-11-03')]);
+  const combined = todayWords(d, '2026-11-02');
+  assert.deepEqual(combined.map(w => w.english), ['day1', 'day2']);
+  startSession(d, combined.map(w => w.id), 'today');
+  assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(d))), d);
+  answer(d, true, '2026-11-02'); answer(d, true, '2026-11-02');
+  assert.equal(dueWords(d, '2026-11-02').length, 0);
+  assert.equal(dueWords(d, '2026-11-03').length, 1);
+  assert.deepEqual(dueWords(d, '2026-11-03').map(w => w.english), ['day2']);
+  assert.deepEqual(dueWords(d, '2026-11-04').map(w => w.english).sort(), ['day1', 'day2', 'future']);
 });
 test('forgotten cards return after three others, short queues and one card work', () => {
   const d = emptyData(); add(d, ['a','b','c','d','e'].map(w => word(w)));
@@ -104,6 +179,7 @@ test('bulk deletion uses IDs, preserves same English on other dates, cleans revi
   assert.ok(d.words.every(w => !remove.has(w.id)));
   assert.ok(d.reviews.every(r => !remove.has(r.wordId)));
   for (const key of ['ids', 'queue', 'done']) assert.ok(d.session[key].every(id => !remove.has(id)));
+  if (d.session.missed) assert.ok(d.session.missed.every(id => !remove.has(id)));
   if (!remove.has(ids[1])) assert.ok(d.words.some(w => w.id === ids[1] && w.english === 'same'));
   assert.deepEqual(validateBackup(JSON.parse(JSON.stringify(d))), d);
   removeWords(d, d.words.map(w => w.id));

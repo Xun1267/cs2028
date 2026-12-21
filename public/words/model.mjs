@@ -56,16 +56,56 @@ export function importRows(data, rows, id = () => crypto.randomUUID()) {
   }
   return { added, duplicates: rows.length - added.length };
 }
+function groupReviews(reviews) {
+  const map = new Map();
+  for (const r of reviews) {
+    let list = map.get(r.wordId);
+    if (!list) { list = []; map.set(r.wordId, list); }
+    list.push(r);
+  }
+  return map;
+}
+export function wordSchedule(word, reviews, day = today()) {
+  let stage = 0;
+  let nextDue = addDays(word.date, INTERVALS[0]);
+  const relevant = reviews
+    .filter(r => r.wordId === word.id && r.date <= day)
+    .sort((a, b) => a.date.localeCompare(b.date));
+  let lastReview = null;
+  for (const r of relevant) {
+    if (r.date >= nextDue) {
+      stage = r.lapsed ? 0 : Math.min(stage + 1, INTERVALS.length - 1);
+      nextDue = addDays(r.date, INTERVALS[stage]);
+      lastReview = r.date;
+    } else if (r.lapsed && r.date > word.date) {
+      stage = 0;
+      nextDue = addDays(r.date, INTERVALS[0]);
+      lastReview = r.date;
+    }
+  }
+  return { stage, interval: INTERVALS[stage], nextDue, due: nextDue <= day, lastReview };
+}
 export function dueWords(data, day = today()) {
-  return data.words.filter(w => INTERVALS.some(n => {
-    const due = addDays(w.date, n);
-    return due <= day && !data.reviews.some(r => r.wordId === w.id && r.date >= due && r.date <= day);
-  }));
+  const byWord = groupReviews(data.reviews);
+  return data.words.filter(w => wordSchedule(w, byWord.get(w.id) || [], day).due);
+}
+export function todayWords(data, day = today()) {
+  const due = dueWords(data, day), seen = new Set(due.map(w => w.id));
+  return [...due, ...data.words.filter(w => w.date === day && !seen.has(w.id))];
 }
 export function todayStatus(data, day = today()) {
-  const pending = dueWords(data, day), ids = new Set(pending.map(w => w.id));
-  const completed = data.words.filter(w => !ids.has(w.id) && INTERVALS.some(n => addDays(w.date, n) <= day) && data.reviews.some(r => r.wordId === w.id && r.date === day));
-  return { pending, completed };
+  const byWord = groupReviews(data.reviews);
+  const pending = [], completed = [];
+  let nextDue = null;
+  for (const w of data.words) {
+    const s = wordSchedule(w, byWord.get(w.id) || [], day);
+    if (s.due) pending.push(w);
+    else {
+      if (s.lastReview === day) completed.push(w);
+      if (nextDue === null || s.nextDue < nextDue) nextDue = s.nextDue;
+    }
+  }
+  return { pending, completed, nextDue };
 }
 export function startSession(data, ids, mode, random = Math.random) {
   const allowed = new Set(data.words.map(w => w.id));
@@ -80,8 +120,18 @@ export function answer(data, remembered, day = today()) {
   const id = s.queue.shift();
   if (remembered) {
     s.done.push(id);
-    if (!data.reviews.some(r => r.wordId === id && r.date === day)) data.reviews.push({ wordId: id, date: day });
-  } else s.queue.splice(Math.min(3, s.queue.length), 0, id);
+    const lapsed = Boolean(s.missed?.includes(id));
+    const existing = data.reviews.find(r => r.wordId === id && r.date === day);
+    if (existing) {
+      if (lapsed) existing.lapsed = true;
+    } else {
+      data.reviews.push(lapsed ? { wordId: id, date: day, lapsed: true } : { wordId: id, date: day });
+    }
+  } else {
+    if (!s.missed) s.missed = [];
+    if (!s.missed.includes(id)) s.missed.push(id);
+    s.queue.splice(Math.min(3, s.queue.length), 0, id);
+  }
 }
 export function removeWords(data, ids) {
   const removed = new Set(ids);
@@ -89,6 +139,10 @@ export function removeWords(data, ids) {
   data.reviews = data.reviews.filter(r => !removed.has(r.wordId));
   if (data.session) {
     for (const k of ['ids', 'queue', 'done']) data.session[k] = data.session[k].filter(id => !removed.has(id));
+    if (data.session.missed) {
+      data.session.missed = data.session.missed.filter(id => !removed.has(id));
+      if (!data.session.missed.length) delete data.session.missed;
+    }
     if (!data.session.ids.length) data.session = null;
   }
 }
@@ -129,15 +183,16 @@ export function validateBackup(input) {
   const reviewKeys = new Set();
   for (const r of input.reviews) {
     const key = r?.wordId + '\n' + r?.date;
-    if (!r || !ids.has(r.wordId) || !validDate(r.date) || reviewKeys.has(key)) throw new Error('备份复习记录无效');
-    reviewKeys.add(key); data.reviews.push({ wordId: r.wordId, date: r.date });
+    if (!r || !ids.has(r.wordId) || !validDate(r.date) || reviewKeys.has(key) || (r.lapsed !== undefined && typeof r.lapsed !== 'boolean')) throw new Error('备份复习记录无效');
+    reviewKeys.add(key); data.reviews.push(r.lapsed ? { wordId: r.wordId, date: r.date, lapsed: true } : { wordId: r.wordId, date: r.date });
   }
   if (input.session !== null) {
     const s = input.session;
-    if (!s || !['due', 'new', 'dates', 'all', 'import'].includes(s.mode) || !validDate(s.startedOn)) throw new Error('备份复习进度无效');
+    if (!s || !['due', 'new', 'today', 'dates', 'all', 'import'].includes(s.mode) || !validDate(s.startedOn)) throw new Error('备份复习进度无效');
     for (const k of ['ids', 'queue', 'done']) if (!Array.isArray(s[k]) || new Set(s[k]).size !== s[k].length || !s[k].every(id => ids.has(id))) throw new Error('备份队列无效');
+    if (s.missed !== undefined && (!Array.isArray(s.missed) || new Set(s.missed).size !== s.missed.length || !s.missed.every(id => s.ids.includes(id)))) throw new Error('备份遗忘记录无效');
     if (!s.ids.length || s.queue.length + s.done.length !== s.ids.length || new Set([...s.queue, ...s.done]).size !== s.ids.length || ![...s.queue, ...s.done].every(id => s.ids.includes(id))) throw new Error('备份进度不一致');
-    data.session = { mode: s.mode, startedOn: s.startedOn, ids: [...s.ids], queue: [...s.queue], done: [...s.done] };
+    data.session = { mode: s.mode, startedOn: s.startedOn, ids: [...s.ids], queue: [...s.queue], done: [...s.done], ...(s.missed?.length ? { missed: [...s.missed] } : {}) };
   }
   return data;
 }

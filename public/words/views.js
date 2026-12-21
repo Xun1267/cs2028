@@ -1,4 +1,4 @@
-import { STORAGE_KEY, emptyData, today, wordKey, validateWord, parseImport, importRows, dueWords, todayStatus, startSession, answer, removeWord, removeWords, wordGroups, selectionState, editWord, validateBackup } from './model.mjs';
+import { STORAGE_KEY, emptyData, today, wordKey, validateWord, parseImport, importRows, dueWords, todayWords, todayStatus, startSession, answer, removeWord, removeWords, wordGroups, selectionState, editWord, validateBackup } from './model.mjs';
 
 export function createWordViews({ esc, getFlipMode = () => '3d' }) {
   let root, tab = 'today', data, raw, error = '', message = '', preview = [], added = [], flipped = false, busy = false, timer, generation = 0, day = today();
@@ -39,11 +39,12 @@ export function createWordViews({ esc, getFlipMode = () => '3d' }) {
     return [...map].sort(([a], [b]) => b.localeCompare(a));
   }
   function dashboard() {
-    const { pending, completed } = todayStatus(data), newWords = data.words.filter(w => w.date === today());
+    const { pending, completed, nextDue } = todayStatus(data), newWords = data.words.filter(w => w.date === today());
     const done = new Set(completed.map(w => w.id));
+    const emptyText = !data.words.length ? '暂无单词，请先导入单词' : nextDue ? `暂无待复习任务（下次复习：${nextDue}）` : '暂无待复习任务';
     return `<dl class="prep-metrics"><div><dt>今日待复习</dt><dd class="num">${pending.length}</dd></div><div><dt>今日新词</dt><dd class="num">${newWords.length}</dd></div><div><dt>今日已完成</dt><dd class="num">${completed.length}</dd></div></dl>
-      <div class="word-actions">${button('start-due', '开始今日复习', !pending.length)}${button('start-new', '复习今日新词', !newWords.length)}${button('start-all', '全部复习', !data.words.length)}</div>
-      <section class="panel"><h2>复习日期</h2>${pending.length || completed.length ? `<ul class="word-date-list">${group([...pending, ...completed]).map(([date, words]) => `<li><time>${date}</time><span>${data.words.filter(w => w.date === date).length} 词</span><span>已完成 ${words.filter(w => done.has(w.id)).length}/${words.length}</span></li>`).join('')}</ul>` : '<p class="word-empty">暂无待复习任务</p>'}</section>`;
+      <div class="word-actions">${button('start-today', '今日复习 + 新词', !pending.length && !newWords.length)}${button('start-due', '开始今日复习', !pending.length)}${button('start-new', '复习今日新词', !newWords.length)}${button('start-all', '全部复习', !data.words.length)}</div>
+      <section class="panel"><h2>复习日期</h2>${pending.length || completed.length ? `<ul class="word-date-list">${group([...pending, ...completed]).map(([date, words]) => `<li><time>${date}</time><span>${data.words.filter(w => w.date === date).length} 词</span><span>已完成 ${words.filter(w => done.has(w.id)).length}/${words.length}</span></li>`).join('')}</ul>` : `<p class="word-empty">${emptyText}</p>`}</section>`;
   }
   function fields(w, index = '') {
     return `<label>录入日期<input type="date" name="date${index}" value="${esc(w.date)}" required></label><label>英文<input name="english${index}" value="${esc(w.english)}" maxlength="500" required lang="en"></label><label>中文释义<input name="chinese${index}" value="${esc(w.chinese)}" maxlength="5000" required></label>`;
@@ -249,6 +250,7 @@ export function createWordViews({ esc, getFlipMode = () => '3d' }) {
       const all = data?.words || [];
       switch (action) {
         case 'reload': load(); break;
+        case 'start-today': goReview(todayWords(data).map(w => w.id), 'today'); return;
         case 'start-due': goReview(dueWords(data).map(w => w.id), 'due'); return;
         case 'start-new': goReview(all.filter(w => w.date === today()).map(w => w.id), 'new'); return;
         case 'start-all': goReview(all.map(w => w.id), 'all'); return;
