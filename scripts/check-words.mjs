@@ -27,27 +27,29 @@ test('merge imports skip normalized duplicates only on the same date', () => {
   assert.throws(() => add(d, [word('valid'), { ...word('invalid'), chinese:'' }]));
   assert.equal(d.words.length, 3);
 });
-test('overdue tasks advance one stage per review and cycle every 30 days forever', () => {
+test('words graduate after 6 consecutive clean remembers and revive if forgotten in manual review', () => {
   const d = emptyData(); add(d, [word('a'), word('b', '2026-10-30')]);
   assert.equal(dueWords(d, '2026-11-01').length, 1);
   assert.equal(dueWords(d, '2026-11-08').length, 2);
   startSession(d, d.words.map(w => w.id), 'dates');
   answer(d, true, '2026-11-08'); answer(d, true, '2026-11-08');
   assert.equal(dueWords(d, '2026-11-08').length, 0);
-  assert.deepEqual(todayStatus(d, '2026-11-08'), { pending: [], completed: d.words, nextDue: '2026-11-10' });
+  assert.deepEqual(todayStatus(d, '2026-11-08'), { pending: [], completed: d.words, mastered: [], nextDue: '2026-11-10' });
   assert.equal(dueWords(d, '2026-11-09').length, 0);
   assert.equal(dueWords(d, '2026-11-10').length, 2);
 
-  // Full progression climbs 1 -> 2 -> 4 -> 7 -> 15 -> 30 and keeps cycling every 30 days.
-  const c = emptyData(); add(c, [word('cycle', '2026-01-01')]);
+  // Full progression climbs 1 -> 2 -> 4 -> 7 -> 15 -> 30, then graduates on the 6th clean remember.
+  const c = emptyData(); add(c, [word('master', '2026-01-01')]);
   const w = c.words[0];
   let day = '2026-01-02';
-  for (const expectedGap of [2, 4, 7, 15, 30, 30, 30]) {
+  for (const [idx, expectedGap] of [2, 4, 7, 15, 30].entries()) {
     assert.equal(wordSchedule(w, c.reviews, day).due, true);
     startSession(c, [w.id], 'due');
     answer(c, true, day);
     const s = wordSchedule(w, c.reviews, day);
     assert.equal(s.due, false);
+    assert.equal(s.mastered, false);
+    assert.equal(s.streak, idx + 1);
     assert.equal(s.interval, expectedGap);
     const next = addDays(day, expectedGap);
     assert.equal(s.nextDue, next);
@@ -55,6 +57,36 @@ test('overdue tasks advance one stage per review and cycle every 30 days forever
     assert.equal(dueWords(c, next).length, 1);
     day = next;
   }
+  // 6th clean remember graduates the word.
+  startSession(c, [w.id], 'due');
+  answer(c, true, day);
+  const doneState = wordSchedule(w, c.reviews, day);
+  assert.equal(doneState.mastered, true);
+  assert.equal(doneState.streak, 6);
+  assert.equal(doneState.due, false);
+  assert.equal(doneState.nextDue, null);
+  assert.deepEqual(todayStatus(c, day), { pending: [], completed: [w], mastered: [w], nextDue: null });
+  assert.equal(dueWords(c, addDays(day, 365)).length, 0);
+
+  // Word remains in library; clean manual review keeps it mastered and out of completed.
+  const later = addDays(day, 10);
+  startSession(c, [w.id], 'all');
+  answer(c, true, later);
+  assert.equal(wordSchedule(w, c.reviews, later).mastered, true);
+  assert.equal(todayStatus(c, later).completed.length, 0);
+  assert.equal(dueWords(c, addDays(later, 365)).length, 0);
+
+  // Forgetting a mastered word in "all" revives it back to interval 1 and streak 0.
+  const lapseDay = addDays(later, 5);
+  startSession(c, [w.id], 'all');
+  answer(c, false, lapseDay);
+  answer(c, true, lapseDay);
+  const revived = wordSchedule(w, c.reviews, lapseDay);
+  assert.equal(revived.mastered, false);
+  assert.equal(revived.streak, 0);
+  assert.equal(revived.interval, 1);
+  assert.equal(revived.nextDue, addDays(lapseDay, 1));
+  assert.equal(dueWords(c, addDays(lapseDay, 1)).length, 1);
 });
 test('forgetting a card resets its interval to 1 day and stays backward compatible with legacy caches', () => {
   const legacy = {

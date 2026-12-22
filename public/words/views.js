@@ -39,10 +39,10 @@ export function createWordViews({ esc, getFlipMode = () => '3d' }) {
     return [...map].sort(([a], [b]) => b.localeCompare(a));
   }
   function dashboard() {
-    const { pending, completed, nextDue } = todayStatus(data), newWords = data.words.filter(w => w.date === today());
+    const { pending, completed, mastered, nextDue } = todayStatus(data), newWords = data.words.filter(w => w.date === today());
     const done = new Set(completed.map(w => w.id));
-    const emptyText = !data.words.length ? '暂无单词，请先导入单词' : nextDue ? `暂无待复习任务（下次复习：${nextDue}）` : '暂无待复习任务';
-    return `<dl class="prep-metrics"><div><dt>今日待复习</dt><dd class="num">${pending.length}</dd></div><div><dt>今日新词</dt><dd class="num">${newWords.length}</dd></div><div><dt>今日已完成</dt><dd class="num">${completed.length}</dd></div></dl>
+    const emptyText = !data.words.length ? '暂无单词，请先导入单词' : nextDue ? `暂无待复习任务（下次复习：${nextDue}）` : '全部单词已掌握';
+    return `<dl class="prep-metrics"><div><dt>今日待复习</dt><dd class="num">${pending.length}</dd></div><div><dt>今日新词</dt><dd class="num">${newWords.length}</dd></div><div><dt>今日已完成</dt><dd class="num">${completed.length}</dd></div><div><dt>已掌握</dt><dd class="num">${mastered.length}</dd></div></dl>
       <div class="word-actions">${button('start-today', '今日复习 + 新词', !pending.length && !newWords.length)}${button('start-due', '开始今日复习', !pending.length)}${button('start-new', '复习今日新词', !newWords.length)}${button('start-all', '全部复习', !data.words.length)}</div>
       <section class="panel"><h2>复习日期</h2>${pending.length || completed.length ? `<ul class="word-date-list">${group([...pending, ...completed]).map(([date, words]) => `<li><time>${date}</time><span>${data.words.filter(w => w.date === date).length} 词</span><span>已完成 ${words.filter(w => done.has(w.id)).length}/${words.length}</span></li>`).join('')}</ul>` : `<p class="word-empty">${emptyText}</p>`}</section>`;
   }

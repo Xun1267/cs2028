@@ -1,5 +1,6 @@
 export const STORAGE_KEY = 'cs2028-words-v1';
 export const INTERVALS = [1, 2, 4, 7, 15, 30];
+export const MASTERY_STREAK = 6;
 export const emptyData = () => ({ version: 1, words: [], reviews: [], session: null });
 export function today(now = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
@@ -67,23 +68,57 @@ function groupReviews(reviews) {
 }
 export function wordSchedule(word, reviews, day = today()) {
   let stage = 0;
+  let streak = 0;
+  let mastered = false;
   let nextDue = addDays(word.date, INTERVALS[0]);
   const relevant = reviews
     .filter(r => r.wordId === word.id && r.date <= day)
     .sort((a, b) => a.date.localeCompare(b.date));
   let lastReview = null;
   for (const r of relevant) {
+    if (mastered) {
+      if (r.lapsed) {
+        streak = 0;
+        stage = 0;
+        mastered = false;
+        nextDue = addDays(r.date, INTERVALS[0]);
+        lastReview = r.date;
+      }
+      continue;
+    }
     if (r.date >= nextDue) {
-      stage = r.lapsed ? 0 : Math.min(stage + 1, INTERVALS.length - 1);
-      nextDue = addDays(r.date, INTERVALS[stage]);
+      if (r.lapsed) {
+        streak = 0;
+        stage = 0;
+        nextDue = addDays(r.date, INTERVALS[0]);
+      } else {
+        streak += 1;
+        if (streak >= MASTERY_STREAK) {
+          mastered = true;
+          stage = INTERVALS.length - 1;
+          nextDue = null;
+        } else {
+          stage = Math.min(streak, INTERVALS.length - 1);
+          nextDue = addDays(r.date, INTERVALS[stage]);
+        }
+      }
       lastReview = r.date;
     } else if (r.lapsed && r.date > word.date) {
+      streak = 0;
       stage = 0;
       nextDue = addDays(r.date, INTERVALS[0]);
       lastReview = r.date;
     }
   }
-  return { stage, interval: INTERVALS[stage], nextDue, due: nextDue <= day, lastReview };
+  return {
+    stage,
+    streak,
+    interval: mastered ? null : INTERVALS[stage],
+    nextDue,
+    mastered,
+    due: !mastered && nextDue <= day,
+    lastReview,
+  };
 }
 export function dueWords(data, day = today()) {
   const byWord = groupReviews(data.reviews);
@@ -95,17 +130,18 @@ export function todayWords(data, day = today()) {
 }
 export function todayStatus(data, day = today()) {
   const byWord = groupReviews(data.reviews);
-  const pending = [], completed = [];
+  const pending = [], completed = [], mastered = [];
   let nextDue = null;
   for (const w of data.words) {
     const s = wordSchedule(w, byWord.get(w.id) || [], day);
     if (s.due) pending.push(w);
     else {
+      if (s.mastered) mastered.push(w);
       if (s.lastReview === day) completed.push(w);
-      if (nextDue === null || s.nextDue < nextDue) nextDue = s.nextDue;
+      if (s.nextDue && (nextDue === null || s.nextDue < nextDue)) nextDue = s.nextDue;
     }
   }
-  return { pending, completed, nextDue };
+  return { pending, completed, mastered, nextDue };
 }
 export function startSession(data, ids, mode, random = Math.random) {
   const allowed = new Set(data.words.map(w => w.id));
